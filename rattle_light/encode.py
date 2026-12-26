@@ -11,7 +11,8 @@ Clause AST (tuples):
   ('bool', name, value)    bool var equals True/False; domain 0<=b<=1
   ('enum_eq', name, tag, tags)  enum var equals tag; codes = index in
                            tags; domain 0<=e<len(tags)
-  ('result_is', name, 'ok'|'err')  Result tag; ok=0 err=1, domain 0..1
+  ('result_is', name, 'ok'|'err'|'some'|'none')
+                           tag codes ok=0 err=1 some=2 none=3
   ('helper', name, [expr...])  specs helper unfolding:
       z_le(a,b)        a <= b                 (signed)
       z_in(x,n)        0 <= x <= n
@@ -36,8 +37,13 @@ class UnsupportedClause(ValueError):
     pass
 
 
-def _expr(e, domains):
+def _expr(e, domains, allow_coded=False):
+    if e[0] == 'var' and not allow_coded and e[1].startswith(
+            ('len:', 'bool:', 'enum:', 'result:')):
+        raise UnsupportedClause(f'reserved variable name {e[1]!r}')
     if e[0] == 'len':
+        if ':' in e[1]:
+            raise UnsupportedClause(f'bad length name {e[1]!r}')
         v = 'len:' + e[1]
         domains.setdefault(v, lin({v: -1}, 0))          # len >= 0
         return {v: Fraction(1)}, Fraction(0)
@@ -51,13 +57,16 @@ def _expr(e, domains):
     if e[0] == 'mul':
         c, k = _expr(e[2], domains)
         return {v: x * e[1] for v, x in c.items() if x * e[1]}, k * e[1]
-    return expr_lin(e)                                   # var / const
+    try:
+        return expr_lin(e)                               # var / const
+    except Exception as exc:
+        raise UnsupportedClause(f'expr {e!r} not encodable') from exc
 
 
-def _cmp(op, a, b, domains):
+def _cmp(op, a, b, domains, allow_coded=False):
     if op == '==':
-        ca, ka = _expr(a, domains)
-        cb, kb = _expr(b, domains)
+        ca, ka = _expr(a, domains, allow_coded)
+        cb, kb = _expr(b, domains, allow_coded)
         d = dict(ca)
         for v, c in cb.items():
             d[v] = d.get(v, Fraction(0)) - c
@@ -65,8 +74,8 @@ def _cmp(op, a, b, domains):
     if op in ('<=', '<', '>=', '>'):
         # route through vcgen.cmp_lin on pre-linearised exprs is not
         # possible (it takes AST), so rebuild via _expr + same signs:
-        ca, ka = _expr(a, domains)
-        cb, kb = _expr(b, domains)
+        ca, ka = _expr(a, domains, allow_coded)
+        cb, kb = _expr(b, domains, allow_coded)
         d = dict(ca)
         for v, c in cb.items():
             d[v] = d.get(v, Fraction(0)) - c
@@ -99,21 +108,25 @@ def _encode(clause, domains):
         return out
     if t == 'bool':
         _, name, value = clause
+        if ':' in name or not isinstance(value, bool):
+            raise UnsupportedClause(f'bool clause {clause!r}')
         v = 'bool:' + name
         domains.setdefault(v + ':lo', lin({v: -1}, 0))
         domains.setdefault(v + ':hi', lin({v: 1}, -1))
-        return _cmp('==', ('var', v), ('const', 1 if value else 0), domains)
+        return _cmp('==', ('var', v), ('const', 1 if value else 0), domains, True)
     if t == 'enum_eq':
         _, name, tag, tags = clause
+        if ':' in name:
+            raise UnsupportedClause(f'enum name {name!r}')
         if tag not in tags:
             raise UnsupportedClause(f'tag {tag!r} not in {tags!r}')
         v = 'enum:' + name
         domains.setdefault(v + ':lo', lin({v: -1}, 0))
         domains.setdefault(v + ':hi', lin({v: 1}, -(len(tags) - 1)))
-        return _cmp('==', ('var', v), ('const', tags.index(tag)), domains)
+        return _cmp('==', ('var', v), ('const', tags.index(tag)), domains, True)
     if t == 'result_is':
         _, name, which = clause
-        if which not in ('ok', 'err', 'some'):
+        if ':' in name or which not in ('ok', 'err', 'some', 'none'):
             raise UnsupportedClause(which)
         return _result(name, which, domains)
     if t == 'helper':
@@ -141,6 +154,6 @@ def _encode(clause, domains):
 def _result(name, which, domains):
     v = 'result:' + name
     domains.setdefault(v + ':lo', lin({v: -1}, 0))
-    domains.setdefault(v + ':hi', lin({v: 1}, -1))
-    return _cmp('==', ('var', v), ('const', 0 if which in ('ok', 'some') else 1),
-                domains)
+    domains.setdefault(v + ':hi', lin({v: 1}, -3))
+    code = {'ok': 0, 'err': 1, 'some': 2, 'none': 3}[which]
+    return _cmp('==', ('var', v), ('const', code), domains, True)

@@ -27,7 +27,7 @@ encoder faithfulness remains trusted-for-meaning (below).
 
 ## Trusted base (minimised this slice)
 Trusted, in order:
-1. `rattle_light/trusted.py` — 31 lines incl. docstring, imports
+1. `rattle_light/trusted.py` — 33 lines incl. docstring, imports
    `fractions` only. Extracted from kernel.py this slice; prover,
    classifier, vcgen, rust_scan share no code with it.
 2. Python `fractions.Fraction` exact rational arithmetic and the
@@ -57,9 +57,13 @@ Trusted, in order:
    clauses: 1,556 parse, 100% roundtrip, 1,532 canon-equal modulo
    parens/whitespace/ascii ops (diffs: hex, typed-cmp suffix).
    Deep unfolding (andb/clusterOk/charCount-bounds/nth/z-const/
-   IsPowerOfTwo/mod) differential-tested vs spec definitions,
-   mutation-checked. Parser+encoder+deep remain tested, not
-   proved; eventually prove against .rt grammar.
+   IsPowerOfTwo) differential-tested vs spec definitions,
+   mutation-checked. Mod is opaque in deep mode (rational
+   quotient does not model integer remainder). Parser+encoder+
+   deep+body VC generation remain tested, not proved; eventually
+   prove against .rt grammar. Body-checker certificates are
+   re-checked by `verify_cert`; concrete counterexamples are
+   evaluated exactly and reported with their environment.
 4. Hardware/OS/compiler under Python (standard, unexamined).
 
 Untrusted: Fourier–Motzkin prover (`kernel.prove`), classifier,
@@ -94,7 +98,7 @@ Rational arithmetic correctness is assumed from `Fraction`
   unproved VCs are reported, never dropped (tested behaviour).
 - Classifier coverage: tier A/B/C percentages are census counts,
   not proof that tier A/B clauses are dischargeable.
-- Prover completeness: FM with 4,000-row bound may return None on
+- Prover completeness: FM with 1,200-row bound may return None on
   true goals. Soundness does not need completeness.
 - Encoder/parser faithfulness (see trusted base item 3) —
   differentially tested and whole-tree diffed, not proved.

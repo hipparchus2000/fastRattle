@@ -6,7 +6,8 @@ Default: fast classify only (sub-second whole-branch budget).
   --parse       clause-text parser census + canonical-print diff
   --deep        deep mode: helper unfolding/case splits, cached
   --invariants  loop-invariant census from proofs/Invariants.antt
-Deep/invariant modes are opt-in and timed separately.
+  --bodies      body-level VCs + counterexample search (slow, opt-in)
+Deep/invariant/body modes are opt-in and timed separately.
 """
 import sys, time, resource, json, os, re
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -70,4 +71,7 @@ if __name__ == '__main__':
     if '--invariants' in flags:
         from rattle_light.invariants import invariant_report
         r['invariants'] = invariant_report(root)
-    print(json.dumps(r, indent=1))
+    if '--bodies' in flags:
+        from rattle_light.bodycheck import body_report
+        r['bodies'] = body_report(root)
+    print(json.dumps(r, indent=1, default=str))

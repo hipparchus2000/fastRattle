@@ -17,7 +17,8 @@ class Lin:
     const: Fraction = Fraction(0)
     strict: bool = False
     def coeff(self, v):
-        return dict(self.coeffs).get(v, Fraction(0))
+        return sum((c for var, c in self.coeffs if var == v),
+                   Fraction(0))
     def vars(self):
         return [v for v, _ in self.coeffs]
 
@@ -26,17 +27,21 @@ def lin(coeffs, const=0, strict=False):
     return Lin(items, Fraction(const), strict)
 
 def scale(a, k):
+    """Scale an inequality by a positive factor (only sound use)."""
     k = Fraction(k)
+    if k <= 0:
+        raise ValueError('scale factor must be positive')
     return Lin(tuple((v, c * k) for v, c in a.coeffs), a.const * k, a.strict)
 
 def add(a, b):
-    d = dict(a.coeffs)
-    for v, c in b.coeffs:
+    d = {}
+    for v, c in a.coeffs + b.coeffs:
         d[v] = d.get(v, Fraction(0)) + c
     return lin(d, a.const + b.const, a.strict or b.strict)
 
 def neg(a):
-    return scale(a, -1)
+    """Negate the linear expression (not the proposition)."""
+    return Lin(tuple((v, -c) for v, c in a.coeffs), -a.const, False)
 
 # --- prover (untrusted search) -------------------------------------------
 def prove(hyps, goal):
@@ -67,11 +72,19 @@ def prove(hyps, goal):
                 m = [(-cn) * a + cp * b for a, b in zip(mp, mn)]
                 new.append((h, m))
         rows = new
-        if len(rows) > 4000:
+        if len(rows) > 1200:
             return None  # resource bound: honest failure, not a proof
     for h, m in rows:
         if not h.coeffs and (h.const > 0 or (h.const == 0 and h.strict)):
             if m[-1] == 0:
-                continue
-            return [x / m[-1] for x in m[:-1]]
+                # Hypotheses alone contradictory. This certifies
+                # goals whose coefficients the contradiction cone
+                # can match (e.g. the empty-coefficient False goal
+                # used for unsatisfiability); the Farkas form
+                # cannot express ex-falso for arbitrary goals, so
+                # only return it if the trusted verifier accepts.
+                cert = list(m[:-1])
+                return cert if verify_cert(hyps, goal, cert) else None
+            cert = [x / m[-1] for x in m[:-1]]
+            return cert if verify_cert(hyps, goal, cert) else None
     return None

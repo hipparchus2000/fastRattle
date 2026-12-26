@@ -1,7 +1,7 @@
 """Loop-invariant census: proofs/Invariants.antt across components.
 
 Invariants are given, not synthesised: each component records
-loop-<name> = lambda now. <body>; and loop-<name>-measure.
+loop-<name> = lambda <state>. <body>; and loop-<name>-measure.
 We parse every invariant body with the clause parser and
 deep-analyse encodability. Initiation/consecution verification
 needs body (MIR) semantics, which fastRattleCheck does not have:
@@ -16,7 +16,7 @@ from .deep import deep_cases
 from .kernel import lin, prove
 from .trusted import verify_cert
 
-INV_RE = re.compile(r'^\s*(loop-[A-Za-z0-9_-]+?)(-measure)?\s*=\s*λ\s*now\.\s*(.*?);\s*$',
+INV_RE = re.compile(r'^\s*(loop-[A-Za-z0-9_-]+?)(-measure)?\s*=\s*λ\s*[A-Za-z_]\w*\.\s*(.*?);\s*$',
                     re.M | re.S)
 
 
@@ -25,7 +25,8 @@ def extract_invariants(root):
     for f in sorted(glob.glob(os.path.join(
             root, 'components/*/proofs/Invariants.antt'))):
         comp = f.split('/components/')[1].split('/')[0]
-        text = open(f, encoding='utf-8', errors='replace').read()
+        with open(f, encoding='utf-8', errors='replace') as fh:
+            text = fh.read()
         # strip comments
         text = re.sub(r'--[^\n]*', '', text)
         for m in INV_RE.finditer(text):
@@ -62,17 +63,22 @@ def invariant_report(root):
             counter[0] += 1
             return f'{p}{counter[0]}'
 
-        cases, op = deep_cases(ast, domains, fresh)
+        try:
+            cases, op = deep_cases(ast, domains, fresh)
+        except Exception:
+            cases, op = [[]], ['deep-opaque']
         nforms = sum(len(c) for c in cases)
         if not op:
             linear += 1
-            # satisfiability of first case conjunction (no arrow/or
-            # polarity games: only when single case)
+            # Inconsistency check only: a certified contradiction
+            # in the exact linear encoding. No certificate means
+            # no contradiction found, not a satisfiability proof
+            # for integer/opaque residue.
             if len(cases) == 1 and cases[0]:
                 hyps = cases[0] + list(domains.values())
-                cert = prove(hyps, lin({}, 1))  # goal 1 <= 0 (false)
+                cert = prove(hyps, lin({}, 0, strict=True))  # 0<0
                 sat_checked += 1
-                if cert is not None and verify_cert(hyps, lin({}, 1), cert):
+                if cert is not None and verify_cert(hyps, lin({}, 0, strict=True), cert):
                     inconsistent += 1
                 else:
                     sat_ok += 1
@@ -80,7 +86,21 @@ def invariant_report(root):
             lin_opaque += 1
         else:
             opaque += 1
+    recognised = {(i['component'], i['name'], i['measure'])
+                  for i in invs}
+    unrecognised = 0
+    for f in sorted(glob.glob(os.path.join(
+            root, 'components/*/proofs/Invariants.antt'))):
+        comp = f.split('/components/')[1].split('/')[0]
+        with open(f, encoding='utf-8', errors='replace') as fh:
+            text = re.sub(r'--[^\n]*', '', fh.read())
+        for m in re.finditer(
+                r'^\s*(loop-[A-Za-z0-9_-]+?)(-measure)?\s*=',
+                text, re.M):
+            if (comp, m.group(1), bool(m.group(2))) not in recognised:
+                unrecognised += 1
     return {
+        'unrecognised_loop_definitions': unrecognised,
         'invariant_files': len(glob.glob(os.path.join(
             root, 'components/*/proofs/Invariants.antt'))),
         'invariants': len(bodies), 'measures': len(measures),

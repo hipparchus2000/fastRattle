@@ -24,7 +24,7 @@ import re
 
 TOKEN_RE = re.compile(r"""
     \s*(?:
-      (?P<num>0x[0-9A-Fa-f]+|[0-9]+)
+      (?P<num>0x[0-9A-Fa-f]+|0o[0-7]+|0b[01]+|[0-9]+)
     | (?P<op>->|→|↔|×|⊎|≡|≢|≤|≥|<=|>=|&&|\+\+|[<>=+\-*/%(),:\[\]¬λ.])
     | (?P<ident>[_A-Za-zℕℤ][A-Za-z0-9_]*\??)
     )""", re.VERBOSE)
@@ -45,8 +45,9 @@ def tokenize(text):
             raise ParseError(f'bad token at {i}: {text[i:i+20]!r}')
         i = m.end()
         kind = m.lastgroup
-        toks.append((kind, m.group(kind)))
-    toks.append(('eof', ''))
+        toks.append((kind, m.group(kind),
+                     m.start(kind), m.end(kind)))
+    toks.append(('eof', '', i, i))
     return toks
 
 
@@ -90,13 +91,16 @@ class Parser:
         # binder: ( name : type ) (->|x) body ; lambda name . body
         if self.peek()[1] == 'λ':
             self.next()
-            name = self.next()
-            if name[0] != 'ident':
+            names = []
+            while self.peek()[0] == 'ident':
+                names.append(self.next()[1])
+            if not names:
                 raise ParseError('lambda binder')
-            self.expect('.') if False else None
-            if self.peek()[1] == '.':
-                self.next()
-            return ('lambda', name[1], self.arrow())
+            self.expect('.')
+            body = self.arrow()
+            for name in reversed(names):
+                body = ('lambda', name, body)
+            return body
         if (self.peek()[1] == '(' and self.peek(1)[0] == 'ident'
                 and self.peek(2)[1] == ':'):
             self.next()
@@ -177,9 +181,14 @@ class Parser:
             self.next()
             return ('not', self.app())
         head = self.atom()
+        if head[0] in ('num', 'list', 'tuple'):
+            _t = self.peek(); k, v = _t[0], _t[1]
+            if k in ('ident', 'num') or v in ('(', '['):
+                raise ParseError('application head is not an atom')
+            return head
         args = []
         while True:
-            k, v = self.peek()
+            _t = self.peek(); k, v = _t[0], _t[1]
             if k in ('ident', 'num') or v in ('(', '['):
                 # binder-looking paren starts a new clause, not an arg,
                 # unless it is a plain parenthesised expr: peek pattern
@@ -191,9 +200,14 @@ class Parser:
         return ('app', head, args) if args else head
 
     def atom(self):
-        k, v = self.next()
+        _t = self.next(); k, v = _t[0], _t[1]
         if k == 'num':
-            return ('num', int(v, 16) if v.startswith('0x') else int(v))
+            nxt = self.peek()
+            if nxt[0] == 'ident' and len(_t) > 3 and nxt[2] == _t[3]:
+                raise ParseError(f'bad numeral {v}{nxt[1]}')
+            return ('num', int(v, 16) if v.startswith('0x') else
+                    int(v, 8) if v.startswith('0o') else
+                    int(v, 2) if v.startswith('0b') else int(v))
         if v == '(':
             a = self.arrow()
             if self.peek()[1] == ',':
@@ -230,8 +244,15 @@ class Parser:
                     self.i = save
                     break
                 path += '.' + seg[1]
-                while (self.peek()[1] == '-' and self.peek(1)[0] == 'ident'
-                       and self.peek(1)[1][:1].isupper()):
+                # hyphenated segment: Node-Type, field-0. Adjacency
+                # matters: `field-0` is one identifier, `x - 0` and
+                # `x-0`... x-0 with no spaces is also identifier-like
+                # in AnTT paths; arithmetic in clauses is spaced.
+                while (self.peek()[1] == '-'
+                       and self.peek(1)[0] in ('ident', 'num')
+                       and len(self.peek()) > 3
+                       and self.peek()[2] == self.toks[self.i - 1][3]
+                       and self.peek(1)[2] == self.peek()[3]):
                     self.next()
                     path += '-' + self.next()[1]
             return ('atom', path)
@@ -239,7 +260,10 @@ class Parser:
 
 
 def parse_clause(text):
-    return Parser(text).parse()
+    try:
+        return Parser(text).parse()
+    except RecursionError:
+        raise ParseError('clause nesting too deep')
 
 
 # --- canonical printing -------------------------------------------------
@@ -265,7 +289,7 @@ def print_clause(a, ctx=0):
     elif t == 'list':
         s = '[ ' + ', '.join(print_clause(x) for x in a[1]) + ' ]' if a[1] else '[ ]'
     elif t == 'app':
-        s = print_clause(a[1], 9) + ''.join(' ' + print_clause(x, 10) for x in a[2])
+        s = print_clause(a[1], 10) + ''.join(' ' + print_clause(x, 10) for x in a[2])
     elif t == 'not':
         s = '¬ ' + print_clause(a[1], 9)
     elif t == 'binder':

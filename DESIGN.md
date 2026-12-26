@@ -115,5 +115,26 @@ Baseline: 1,558 clauses, A1000/B494/C64 = 95.9% A+B, fast path
    parse, 88.6% fully linear, 1,323 sat-checked, 0 inconsistent,
    +0.23 s. Consecution/synthesis NOT done: needs MIR body
    semantics; invariants are given, never invented here.
-Tests: 29 unit (incl. parser/deep differential, boundaries,
-mutation-checked) + 5 proof. trusted.py untouched.
+Tests then: 29 unit + 5 proof.
+
+## Bug-hunt slice (26 Dec 2026, rattle-1.1)
+Body-level VC generation (`rattle_light/bodycheck.py`, `--bodies`,
+opt-in; fast path unchanged 0.38-0.39 s, ~26 MB): 1,025 contracted
+functions, 107 symbolically checked, 480 body-unsupported,
+436 contract-opaque, 2 timeout; 385 VCs proved / 47 unproved;
+58,213 concrete environments, 0 concrete contract findings.
+Checker bugs found by fuzz/audit and fixed with regressions:
+vacuous invariant inconsistency check (strict false goal),
+deep arrow/iff/binder polarity, silent case truncation, mod/tag
+encodings, helper arity crashes, z_between/andb domains, parser
+lambda/numeral/app-head/field-0/octal, trusted duplicate
+coefficients, encode truthiness/reserved names, vcgen equality,
+classify helper allowlist, deep cache versioning, duplicate
+invariant names collapsed in all-case check. Deep census after
+fixes: 908 linear / 232 linear+opaque / 416 opaque / 2 unparsed.
+Invariants: 1,322 linear / 170 linear+opaque / 3 opaque;
+1,311 single-case and 1,323 all-case inconsistency checks,
+0 inconsistent; measure >= 0 proved 19/41. Tests: 58 unit +
+5 proof. LenaOS/Rattle source was not edited; suspected
+placeholder/bug findings are reported to Jeff with proposed
+fixes, not silently fixed.

@@ -15,7 +15,9 @@ from fractions import Fraction
 def verify_cert(hyps, goal, mults):
     if len(mults) != len(hyps) or any(m < 0 for m in mults):
         return False
-    acc = {v: -c for v, c in goal.coeffs}
+    acc = {}
+    for v, c in goal.coeffs:      # sum duplicates, never last-wins
+        acc[v] = acc.get(v, Fraction(0)) - c
     const = -goal.const
     strict_used = False
     for m, h in zip(mults, hyps):

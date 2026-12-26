@@ -13,14 +13,20 @@ from collections import Counter
 # z_* signed bounds and constants, sub32, len, max constants,
 # andb (bool and), clusterOk (2<=c<=268435446), charCount
 # (0<=charCount<=length, induction), nth (get_or, nat domain).
-EASY = ('fin', 'is_ok', 'is_err', 'is_some', 'z_', 'sub', 'len',
-        'max_', 'pml4', 'andb', 'clusterOk', 'charCount', 'nth')
+EASY_RE = re.compile(
+    r'^(fin_(le|lt|eq|ge|gt)'
+    r'|fin(_neg)?(_?[0-9]+(pow[0-9]+|e[0-9]+)?|_inf|_max)'
+    r'|fin[0-9]+(e[0-9]+)?|is_(ok|err|some|none)'
+    r'|z_(le|in|pos_in|between|[0-9]+|neg[0-9]+)'
+    r'|sub32|len|max_[A-Za-z0-9_]+|pml4_[A-Za-z0-9_]+'
+    r'|andb|clusterOk|charCount|nth)$')
 
 def extract(root):
     out = []
     for f in sorted(glob.glob(os.path.join(root, 'components/*/src/*.rt'))):
         comp = f.split('/components/')[1].split('/')[0]
-        text = open(f, encoding='utf-8', errors='replace').read()
+        with open(f, encoding='utf-8', errors='replace') as fh:
+            text = fh.read()
         for m in re.finditer(r'\b(requires|ensures)\s*\{', text):
             i, depth, j = m.end(), 1, m.end()
             while j < len(text) and depth:
@@ -34,7 +40,7 @@ def tier(body):
     refs = set(re.findall(r'specs\.([A-Za-z_][A-Za-z0-9_]*)', body))
     if not refs:
         return 'A'
-    return 'B' if all(r.startswith(EASY) for r in refs) else 'C'
+    return 'B' if all(EASY_RE.match(r) for r in refs) else 'C'
 
 def report(root):
     clauses = extract(root)
@@ -64,18 +70,24 @@ def component_hash(root, comp):
             if fn.endswith(('.rt', '.antt')):
                 p = os.path.join(dirpath, fn)
                 h.update(os.path.relpath(p, base).encode())
-                h.update(open(p, 'rb').read())
+                with open(p, 'rb') as fh:
+                    h.update(fh.read())
     return h.hexdigest()
 
 class Cache:
     """Incremental certificate cache: {component: {hash, guid, result}}"""
     def __init__(self, path):
         self.path = path
-        self.data = json.load(open(path)) if os.path.exists(path) else {}
+        if os.path.exists(path):
+            with open(path) as fh:
+                self.data = json.load(fh)
+        else:
+            self.data = {}
     def lookup(self, comp, h):
         e = self.data.get(comp)
         return e if e and e['hash'] == h else None
     def store(self, comp, h, guid, result):
         self.data[comp] = {'hash': h, 'guid': guid, 'result': result}
     def save(self):
-        json.dump(self.data, open(self.path, 'w'), indent=1, sort_keys=True)
+        with open(self.path, 'w') as fh:
+            json.dump(self.data, fh, indent=1, sort_keys=True)

@@ -14,19 +14,21 @@ reported as opaque atoms, never silently dropped or weakened:
   nth xs i                 opaque nat >= 0 (get_or xs i 0)
   z_<n>/z_neg<n>           signed constants (pos n / negsuc n-1)
   IsPowerOfTwo n           n in {1,2,4,8,16,32,64,128}, case split
-  x % k == r (k const)     exists q: x = k*q + r, q fresh var
+  x % k == r               opaque in deep mode: rational q would
+                           not model integer remainder exactly
 
 Structural predicates (ValidHeap, LookupFrom, HandleIsNode, ...)
 stay opaque: deep mode records them, it does not prove them.
 Results cached per component by content hash + GUID.
 """
-import os, json, time, hashlib
+import os, json, time, hashlib, re
 from fractions import Fraction
 from .kernel import lin, prove
 from .parser import parse_clause, print_clause, ParseError
 from .classify import extract, tier, component_hash
 
 MAX_CASES = 32
+DEEP_CACHE_VERSION = 2
 
 
 class Opaque(Exception):
@@ -44,10 +46,12 @@ def expr_lin(a, domains, fresh):
         return {}, Fraction(a[1])
     if t == 'atom':
         name = a[1]
-        if name.startswith('specs.z_neg'):
+        if re.fullmatch(r'specs\.z_neg[0-9]+', name):
             return {}, Fraction(-int(name[11:]))
-        if name.startswith('specs.z_') and name[8:].isdigit():
+        if re.fullmatch(r'specs\.z_[0-9]+', name):
             return {}, Fraction(int(name[8:]))
+        if name.startswith('specs.z_'):
+            raise Opaque(name)
         if name in ('true', 'false'):
             return {}, Fraction(1 if name == 'true' else 0)
         return {name: Fraction(1)}, Fraction(0)
@@ -129,83 +133,217 @@ def _cmp_forms(op, x, y, domains, fresh):
     raise Opaque(op)
 
 
+def _cap(cases, opaque, label):
+    if len(cases) > MAX_CASES:
+        return cases[:MAX_CASES], opaque + [
+            f'case-truncation:{label}']
+    return cases, opaque
+
+
+def _and_pair(left, right, label='and'):
+    cases = [x + y for x in left[0] for y in right[0]]
+    return _cap(cases, left[1] + right[1], label)
+
+
+def _or_pair(left, right, label='or'):
+    return _cap(left[0] + right[0], left[1] + right[1], label)
+
+
+def _bool_domain(expr, domains, fresh):
+    try:
+        coeffs, const = expr_lin(expr, domains, fresh)
+    except Opaque:
+        return
+    if const == 0 and len(coeffs) == 1:
+        (var, coeff), = coeffs.items()
+        if coeff == 1:
+            domains.setdefault('bool:' + var, lin({var: -1}, 0))
+            domains.setdefault('boolhi:' + var, lin({var: 1}, -1))
+
+
+def _neg_cases(a, domains, fresh):
+    """DNF for negation where the linear fragment is exact."""
+    t = a[0]
+    if t == 'and':
+        out = ([], [])
+        for part in a[1]:
+            out = _or_pair(out, _neg_cases(part, domains, fresh),
+                           'not-and')
+        return out
+    if t == 'or':
+        out = ([[]], [])
+        for part in a[1]:
+            out = _and_pair(out, _neg_cases(part, domains, fresh),
+                            'not-or')
+        return out
+    if t == 'arrow':
+        return _and_pair(deep_cases(a[1], domains, fresh),
+                         _neg_cases(a[2], domains, fresh),
+                         'not-arrow')
+    if t == 'iff':
+        return _or_pair(
+            _and_pair(deep_cases(a[1], domains, fresh),
+                      _neg_cases(a[2], domains, fresh), 'not-iff'),
+            _and_pair(_neg_cases(a[1], domains, fresh),
+                      deep_cases(a[2], domains, fresh), 'not-iff'),
+            'not-iff')
+    if t == 'not':
+        return deep_cases(a[1], domains, fresh)
+    if t in ('binder', 'lambda'):
+        return [[]], ['negated-binder']
+    if t == 'atom':
+        if a[1] == 'true':
+            return [], []
+        if a[1] == 'false':
+            return [[]], []
+        return [[]], ['negated-atom:' + a[1]]
+    if t == 'cmp':
+        flip = {'==': '!=', '!=': '==', '<=': '>', '<': '>=',
+                '>=': '<', '>': '<='}[a[1]]
+        return deep_cases(('cmp', flip, a[2], a[3]), domains, fresh)
+    if t == 'app':
+        head, args = a[1], a[2]
+        h = head[1] if head[0] == 'atom' else None
+        try:
+            if h == 'specs.clusterOk' and len(args) == 1:
+                return [_cmp_forms('<', args[0], ('num', 2),
+                                   domains, fresh),
+                        _cmp_forms('>', args[0],
+                                   ('num', 268435446),
+                                   domains, fresh)], []
+            if h == 'specs.z_le' and len(args) == 2:
+                return [_cmp_forms('<', args[1], args[0],
+                                   domains, fresh)], []
+            if h == 'specs.z_in' and len(args) == 2:
+                return [_cmp_forms('<', args[0], ('num', 0),
+                                   domains, fresh),
+                        _cmp_forms('>', args[0], args[1],
+                                   domains, fresh)], []
+            if h == 'specs.z_pos_in' and len(args) == 2:
+                return [_cmp_forms('<', args[0], ('num', 1),
+                                   domains, fresh),
+                        _cmp_forms('>', args[0], args[1],
+                                   domains, fresh)], []
+            if h == 'specs.z_between' and len(args) == 3:
+                return [_cmp_forms('<', args[0], ('num', 0),
+                                   domains, fresh),
+                        _cmp_forms('<', args[0], args[1],
+                                   domains, fresh),
+                        _cmp_forms('>', args[0], args[2],
+                                   domains, fresh)], []
+        except Opaque:
+            pass
+        return [[]], ['negated:' + _atom_name(a)]
+    return [[]], ['negated:' + _atom_name(a)]
+
+
 def deep_cases(a, domains, fresh):
     """Clause AST -> (cases, opaque_atoms). Each case is a list of
     Lin forms (conjunction). Opaque atoms are recorded, not dropped."""
     t = a[0]
     if t == 'and':
-        cases, opaque = [[]], []
+        out = ([[]], [])
         for part in a[1]:
-            pc, po = deep_cases(part, domains, fresh)
-            opaque += po
-            cases = [c + p for c in cases for p in pc][:MAX_CASES]
-        return cases, opaque
+            out = _and_pair(out, deep_cases(part, domains, fresh))
+        return out
     if t == 'or':
-        cases, opaque = [], []
+        out = ([], [])
         for part in a[1]:
-            pc, po = deep_cases(part, domains, fresh)
-            cases += pc
-            opaque += po
-        return cases[:MAX_CASES], opaque
-    if t in ('arrow', 'iff'):
-        # encodability census: both sides collected; polarity is
-        # recorded by caller via structure, forms are the leaves
-        ca, oa = deep_cases(a[1], domains, fresh)
-        cb, ob = deep_cases(a[2], domains, fresh)
-        return [x + y for x in ca for y in cb][:MAX_CASES], oa + ob
+            out = _or_pair(out, deep_cases(part, domains, fresh))
+        return out
+    if t == 'arrow':
+        return _or_pair(_neg_cases(a[1], domains, fresh),
+                        deep_cases(a[2], domains, fresh), 'arrow')
+    if t == 'iff':
+        return _or_pair(
+            _and_pair(deep_cases(a[1], domains, fresh),
+                      deep_cases(a[2], domains, fresh), 'iff'),
+            _and_pair(_neg_cases(a[1], domains, fresh),
+                      _neg_cases(a[2], domains, fresh), 'iff'),
+            'iff')
     if t == 'binder':
-        return deep_cases(a[4], domains, fresh)
+        cases, opaque = deep_cases(a[4], domains, fresh)
+        return cases, opaque + ['binder:' + a[1]]
     if t == 'lambda':
-        return deep_cases(a[2], domains, fresh)
+        cases, opaque = deep_cases(a[2], domains, fresh)
+        return cases, opaque + ['binder:' + a[1]]
     if t == 'not':
-        return [[]], ['¬ ' + _atom_name(a[1])]
+        return _neg_cases(a[1], domains, fresh)
     if t == 'cmp':
+        if a[2][0] == 'arith' and a[2][1] == '%' or \
+                a[3][0] == 'arith' and a[3][1] == '%':
+            return [[]], ['mod:' + _atom_name(a)]
         # andb equation: r == andb x y -> cases (x=0,r=0),(x=1,r=y)
         for side, other in ((a[2], a[3]), (a[3], a[2])):
             if (a[1] == '==' and side[0] == 'app'
                     and side[1] == ('atom', 'specs.andb')
                     and len(side[2]) == 2):
                 x, y = side[2]
-                c1 = _cmp_forms('==', other, ('num', 0), domains, fresh) \
-                    + _cmp_forms('==', x, ('num', 0), domains, fresh)
-                c2 = _cmp_forms('==', other, y, domains, fresh) \
-                    + _cmp_forms('==', x, ('num', 1), domains, fresh)
+                for expr in (other, x, y):
+                    _bool_domain(expr, domains, fresh)
+                try:
+                    c1 = _cmp_forms('==', other, ('num', 0),
+                                    domains, fresh) \
+                        + _cmp_forms('==', x, ('num', 0),
+                                     domains, fresh)
+                    c2 = _cmp_forms('==', other, y, domains, fresh) \
+                        + _cmp_forms('==', x, ('num', 1),
+                                     domains, fresh)
+                except Opaque:
+                    return [[]], [_atom_name(a)]
                 return [c1, c2], []
         try:
+            if a[1] == '!=':
+                return [_cmp_forms('<', a[2], a[3], domains, fresh),
+                        _cmp_forms('>', a[2], a[3], domains, fresh)], []
             return [_cmp_forms(a[1], a[2], a[3], domains, fresh)], []
         except Opaque:
             return [[]], [_atom_name(a)]
     if t == 'app':
         head, args = a[1], a[2]
         h = head[1] if head[0] == 'atom' else None
-        if h in ('specs.is_ok', 'specs.is_err', 'specs.is_some') \
-                and len(args) == 1:
-            tag = {'specs.is_ok': 'Ok', 'specs.is_err': 'Err',
-                   'specs.is_some': 'Some'}[h]
+        if h in ('specs.is_ok', 'specs.is_err', 'specs.is_some',
+                 'specs.is_none') and len(args) == 1:
+            code = {'specs.is_ok': 0, 'specs.is_err': 1,
+                    'specs.is_some': 2, 'specs.is_none': 3}[h]
             v = 'tag:' + _atom_name(args[0])
             domains.setdefault(v + ':lo', lin({v: -1}, 0))
-            return [_cmp_forms('==', ('atom', v),
-                                ('atom', 'tagval:' + tag),
-                                domains, fresh)], []
-        if h == 'specs.clusterOk' and len(args) == 1:
-            return [_cmp_forms('<=', ('num', 2), args[0], domains, fresh)
-                    + _cmp_forms('<=', args[0], ('num', 268435446),
-                                 domains, fresh)], []
-        if h == 'specs.IsPowerOfTwo' and len(args) == 1:
-            return [_cmp_forms('==', args[0], ('num', n), domains, fresh)
-                    for n in (1, 2, 4, 8, 16, 32, 64, 128)], []
-        if h in ('specs.z_le', 'specs.z_in', 'specs.z_pos_in',
-                 'specs.z_between'):
-            bounds = {'specs.z_le': [('<=', 0, 1)],
-                      'specs.z_in': [('>=', 0, None), ('<=', 0, 1)],
-                      'specs.z_pos_in': [('>=', 0, 'one'), ('<=', 0, 1)],
-                      'specs.z_between': [('>=', 0, 1), ('<=', 0, 2)]}
-            forms = []
-            for op, i, j in bounds[h]:
-                rhs = ('num', 0) if j is None else \
-                    ('num', 1) if j == 'one' else args[j]
-                forms += _cmp_forms(op, args[i], rhs, domains, fresh)
-            return [forms], []
+            domains.setdefault(v + ':hi', lin({v: 1}, -3))
+            return [_cmp_forms('==', ('atom', v), ('num', code),
+                               domains, fresh)], []
+        try:
+            if h == 'specs.clusterOk' and len(args) == 1:
+                return [_cmp_forms('<=', ('num', 2), args[0],
+                                   domains, fresh)
+                        + _cmp_forms('<=', args[0],
+                                     ('num', 268435446),
+                                     domains, fresh)], []
+            if h == 'specs.IsPowerOfTwo' and len(args) == 1:
+                return [_cmp_forms('==', args[0], ('num', n),
+                                   domains, fresh)
+                        for n in (1, 2, 4, 8, 16, 32, 64, 128)], []
+            if h in ('specs.z_le', 'specs.z_in', 'specs.z_pos_in',
+                     'specs.z_between'):
+                arity = 3 if h == 'specs.z_between' else 2
+                if len(args) != arity:
+                    return [[]], [_atom_name(a)]
+                bounds = {'specs.z_le': [('<=', 0, 1)],
+                          'specs.z_in': [('>=', 0, None),
+                                         ('<=', 0, 1)],
+                          'specs.z_pos_in': [('>=', 0, 'one'),
+                                             ('<=', 0, 1)],
+                          'specs.z_between': [('>=', 0, None),
+                                              ('>=', 0, 1),
+                                              ('<=', 0, 2)]}
+                forms = []
+                for op, i, j in bounds[h]:
+                    rhs = ('num', 0) if j is None else \
+                        ('num', 1) if j == 'one' else args[j]
+                    forms += _cmp_forms(op, args[i], rhs,
+                                        domains, fresh)
+                return [forms], []
+        except Opaque:
+            return [[]], [_atom_name(a)]
         if h and h.startswith('specs.fin_le') and len(args) == 2:
             # float bound: opaque unless both sides linear atoms;
             # record as linear form over float vars (bounds only,
@@ -228,7 +366,13 @@ def analyse_clause(body):
     except ParseError as e:
         return {'parsed': False, 'error': str(e)}
     domains = {}
-    cases, opaque = deep_cases(ast, domains, fresh)
+    try:
+        cases, opaque = deep_cases(ast, domains, fresh)
+    except Exception as e:      # checker limit, reported opaque
+        return {'parsed': True, 'status': 'opaque', 'cases': 0,
+                'forms': 0,
+                'opaque': ['deep-opaque:' + type(e).__name__],
+                'domain_forms': len(domains)}
     nforms = sum(len(c) for c in cases)
     status = ('linear' if not opaque else
               'linear+opaque' if nforms else 'opaque')
@@ -269,12 +413,14 @@ def deep_report(root, cache_path=None):
         t0 = time.time()
         h = component_hash(root, comp)
         key = comp
-        hit = cache.get(key, {}).get('hash') == h
+        hit = (cache.get(key, {}).get('hash') == h and
+               cache.get(key, {}).get('version') == DEEP_CACHE_VERSION)
         if hit:
             results = cache[key]['results']
         else:
             results = [analyse_clause(c['body']) for c in cs]
-            cache[key] = {'hash': h, 'guid': guids.get(comp, ''),
+            cache[key] = {'hash': h, 'version': DEEP_CACHE_VERSION,
+                          'guid': guids.get(comp, ''),
                           'results': results}
         per_comp[comp] = {'clauses': len(cs), 'cache_hit': hit,
                           'seconds': round(time.time() - t0, 4)}
