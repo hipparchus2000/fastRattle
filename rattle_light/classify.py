@@ -8,8 +8,13 @@ classify by discharge cost. Tiers:
 import re, glob, os, hashlib, json
 from collections import Counter
 
-EASY = ('fin', 'is_ok', 'is_err', 'z_le', 'z_in', 'z_pos_in',
-        'z_between', 'sub', 'len', 'max_', 'pml4')
+# Unfoldable helpers (semantics in specs/Lib.antt, encoded in
+# encode.py/deep.py): fin* float bounds, result/option tags,
+# z_* signed bounds and constants, sub32, len, max constants,
+# andb (bool and), clusterOk (2<=c<=268435446), charCount
+# (0<=charCount<=length, induction), nth (get_or, nat domain).
+EASY = ('fin', 'is_ok', 'is_err', 'is_some', 'z_', 'sub', 'len',
+        'max_', 'pml4', 'andb', 'clusterOk', 'charCount', 'nth')
 
 def extract(root):
     out = []

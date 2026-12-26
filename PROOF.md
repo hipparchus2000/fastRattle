@@ -52,10 +52,14 @@ Trusted, in order:
    mutation checks (strict flip, z_pos_in bound 1->0, dropped
    length domain) are each caught. No encoder bug found in
    pre-existing vcgen.cmp_lin/expr_lin; trusted.py untouched.
-   Remaining: clause-AST construction from .rt text (parser) is
-   still unbuilt/untrusted-for-meaning; encoder itself is tested,
-   not proved. Roadmap: canonical-print diffing against Rattle
-   clause text; eventually prove encoder against .rt grammar.
+   Update 26 Dec 2026 close-up: .rt clause-text parser built
+   (`parser.py`), canonical-print diffed over all 1,558 real
+   clauses: 1,556 parse, 100% roundtrip, 1,532 canon-equal modulo
+   parens/whitespace/ascii ops (diffs: hex, typed-cmp suffix).
+   Deep unfolding (andb/clusterOk/charCount-bounds/nth/z-const/
+   IsPowerOfTwo/mod) differential-tested vs spec definitions,
+   mutation-checked. Parser+encoder+deep remain tested, not
+   proved; eventually prove against .rt grammar.
 4. Hardware/OS/compiler under Python (standard, unexamined).
 
 Untrusted: Fourier–Motzkin prover (`kernel.prove`), classifier,
@@ -92,9 +96,8 @@ Rational arithmetic correctness is assumed from `Fraction`
   not proof that tier A/B clauses are dischargeable.
 - Prover completeness: FM with 4,000-row bound may return None on
   true goals. Soundness does not need completeness.
-- Encoder faithfulness (see trusted base item 3) — biggest gap,
-  now differentially tested (3,795 cases) but not proved; .rt
-  text -> clause AST parser still unbuilt.
+- Encoder/parser faithfulness (see trusted base item 3) —
+  differentially tested and whole-tree diffed, not proved.
 - Float clauses beyond bounds, heap shape, loop invariants,
   termination, crypto: outside kernel fragment entirely.
 - Python/Fraction/OS/hardware correctness.

@@ -94,3 +94,26 @@ bodies discharges in it (loops/invariants are the risk).
 5. Differential validation: every light-proved component spot-checked
    against full Rattle proved build on server; disagreement = bug in
    light checker, Rattle wins. Only then consider any claim.
+
+## Close-up slice (26 Dec 2026, measured on rattle-1.1 branch)
+Baseline: 1,558 clauses, A1000/B494/C64 = 95.9% A+B, fast path
+0.72 s first run (~0.40 s typical), 25 MB RSS.
+1. **Parser** (`parser.py`): 1,556/1,558 clauses parse (2 literal
+   `...` placeholders fail honestly), 100% roundtrip, canonical
+   print diff census in README. +0.49 s opt-in (`--parse`).
+2. **Helper unfolding**: andb/is_some/clusterOk/charCount/nth/
+   z-constants moved B: B494->515, C64->43, **97.2% A+B**,
+   fully-A/B components 116->119, tier-C components 7->4.
+   Fast path unchanged 0.39-0.42 s (budget sub-second, held).
+3. **Deep mode** (`deep.py`, `--deep`, cached hash+GUID):
+   0.25 s cold / 0.06 s warm whole branch; slowest component
+   0.014 s. Fully linear 912, linear+opaque 232, opaque 412.
+   Tier C: 14/43 linear+opaque, 29 opaque structural.
+   Certificates: linear forms only; opaque atoms recorded.
+4. **Loop invariants** (`invariants.py`, `--invariants`):
+   1,495 given invariants/87 components, 41 measures, 100%
+   parse, 88.6% fully linear, 1,323 sat-checked, 0 inconsistent,
+   +0.23 s. Consecution/synthesis NOT done: needs MIR body
+   semantics; invariants are given, never invented here.
+Tests: 29 unit (incl. parser/deep differential, boundaries,
+mutation-checked) + 5 proof. trusted.py untouched.

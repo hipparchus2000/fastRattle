@@ -113,7 +113,7 @@ def _encode(clause, domains):
         return _cmp('==', ('var', v), ('const', tags.index(tag)), domains)
     if t == 'result_is':
         _, name, which = clause
-        if which not in ('ok', 'err'):
+        if which not in ('ok', 'err', 'some'):
             raise UnsupportedClause(which)
         return _result(name, which, domains)
     if t == 'helper':
@@ -130,6 +130,10 @@ def _encode(clause, domains):
             return (_cmp('>=', args[0], args[1], domains)
                     + _cmp('<=', args[0], args[2], domains)
                     + _cmp('>=', args[0], ('const', 0), domains))
+        if name == 'clusterOk' and len(args) == 1:
+            # specs: clusterOk c = 2 <= c x c <= 268435446
+            return (_cmp('>=', args[0], ('const', 2), domains)
+                    + _cmp('<=', args[0], ('const', 268435446), domains))
         raise UnsupportedClause(f'helper {name!r}/{len(args)}')
     raise UnsupportedClause(f'clause {t!r} not encodable as conjunction')
 
@@ -138,5 +142,5 @@ def _result(name, which, domains):
     v = 'result:' + name
     domains.setdefault(v + ':lo', lin({v: -1}, 0))
     domains.setdefault(v + ':hi', lin({v: 1}, -1))
-    return _cmp('==', ('var', v), ('const', 0 if which == 'ok' else 1),
+    return _cmp('==', ('var', v), ('const', 0 if which in ('ok', 'some') else 1),
                 domains)
