@@ -195,8 +195,16 @@ def prop_dnf(ast, domains, fresh, relax=False, polarity=True):
         if op == '!=':
             return dnf_or(prop_dnf(('cmp', '<', x, y), domains, fresh, relax, polarity),
                           prop_dnf(('cmp', '>', x, y), domains, fresh, relax, polarity))
+        # Note: constructor/enum coding (deep.py) is NOT used
+        # here. Symbolic bodies state enum equalities as plain
+        # variable equalities, so a code-variable goal would be
+        # unprovable from them (measured regression: 385 -> 374
+        # VCs proved). Coding stays in the --deep census and
+        # invariant inconsistency checks, where both sides of
+        # every equality go through the same coding.
         try:
-            return [_cmp_forms(op, x, y, domains, fresh)]
+            return [_cmp_forms(op, x, y, domains, fresh,
+                               relax=relax, relaxed=set())]
         except Opaque:
             if relax:
                 return [[]] if polarity else []
@@ -211,11 +219,16 @@ def prop_dnf(ast, domains, fresh, relax=False, polarity=True):
                   'specs.fin_eq': '=='}[h]
             try:
                 return [_cmp_forms(op, ast[2][0], ast[2][1],
-                                   domains, fresh)]
+                                   domains, fresh, relax=True,
+                                   relaxed=set())]
             except Opaque:
                 return [[]] if polarity else []
         from .deep import deep_cases
-        cases, opaque = deep_cases(ast, domains, fresh)
+        if not hasattr(fresh, 'code_registry'):
+            fresh.code_registry = {}
+        cases, opaque = deep_cases(ast, domains, fresh, relax=relax,
+                                   registry=fresh.code_registry,
+                                   relaxed=set())
         if opaque:
             if relax:
                 return [[]] if polarity else []

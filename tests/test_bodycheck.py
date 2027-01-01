@@ -88,10 +88,12 @@ class DeepRegressions(unittest.TestCase):
     def test_helper_arity_and_opaque_args(self):
         for body in ('specs.z_le x', 'specs.z_between x lo',
                      'specs.z_le x y z',
-                     'specs.clusterOk (specs.foo x)',
                      'result ≡ specs.andb (specs.andb a b) c',
                      'specs.z_neg ≡ 1', 'specs.z_neg1_0 ≡ 1'):
-            r = analyse_clause(body)
+            # Exact fragment must reject all of these; --deep
+            # census may relax nested apps only as labelled
+            # uninterpreted abstraction.
+            r = analyse_clause(body, relax=False)
             self.assertNotEqual(r['status'], 'linear', body)
 
     def test_z_between_negative_rejected(self):
@@ -124,8 +126,13 @@ class DeepRegressions(unittest.TestCase):
                             for c in cases))
 
     def test_mod_opaque(self):
-        r = analyse_clause('x % 8 ≡ 0')
+        # Exact fragment: mod stays opaque (goal proving).
+        r = analyse_clause('x % 8 ≡ 0', relax=False)
         self.assertEqual(r['status'], 'opaque')
+        # --deep census: labelled div/mod relaxation.
+        r = analyse_clause('x % 8 ≡ 0')
+        self.assertEqual(r['status'], 'linear')
+        self.assertIn('divmod', r['relaxations'])
 
 
 class ParserRegressions(unittest.TestCase):

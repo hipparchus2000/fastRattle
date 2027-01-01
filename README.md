@@ -85,8 +85,70 @@ python3 bench.py
 python3 -m unittest discover -s tests
 ```
 
+## Timing comparison (added 27 Dec 2026)
+
+fastRattle checks the contract clauses in about 0.4 seconds on
+modest hardware. The full Rattle toolchain is heavy by
+comparison: bootstrapping it takes roughly four to six hours on
+twelve cores with 32 GB of RAM, a first logic and
+standard-library proof check is about five minutes on twelve
+cores, and the full test suite is about ninety minutes plus
+another forty-five. The LenaOS/Rattle proof ran in rounds on a
+rented sixteen-core server and cost about eighteen euros in
+total compute. This is not a like-for-like replacement:
+fastRattle catches most mistakes early, while the full Rattle
+build remains the proof gate.
+
+## Deep extension (1 Jan 2027, measured on rattle-1.1)
+
+Jeff directed extending fastRattle to do more of what Rattle
+does, optionally: default fast path unchanged, deeper work
+only under the existing `--deep` flag (exactly `--deep`).
+Gap analysis first: of 1,582 clauses (A 1023 / B 516 / C 43,
+97.3% A+B, default ~0.4 s unloaded), deep mode was fully
+linear on 925 (58.5%), linear+opaque 239, opaque 418. Opaque
+residue was mostly float `fin_le` bounds (579 occurrences),
+constructor/enum equality (224), binders (183), negations
+(74), `fin_lt` (41) and mod (18).
+
+`--deep` now additionally encodes float bounds over exact
+`fin*` constants, constructor/enum/list equality coding,
+negated `is_ok`/... tags, div/mod relaxation and
+uninterpreted-function abstraction. Relaxations are labelled
+per clause (`relaxations` census in the JSON) and are
+inconsistency-sound only: a contradiction in the relaxed
+encoding is real, satisfiability proves nothing, and goal
+proving (`--bodies`) never uses them, so they cannot
+manufacture a proof. Negated `fin_le` stays opaque (it is
+x > y or NaN), as do binders and structural predicates.
+
+Measured after: deep linear **1,330/1,582 (84.1%)**,
+linear+opaque 206, opaque 46 (2.9%); exact fragment alone
+(no relaxations) 974 linear, up from 925. Relaxation census:
+float-bound 331 clauses, divmod 27, nonlinear-product 13,
+uninterpreted-app 12. Deep runtime ~0.52-0.67 s cold,
+~0.06-0.19 s warm cache (VM under load). Invariants:
+1,339/1,502 linear, 1,327 inconsistency-checked, 0
+inconsistent. Bodies: 386 VCs proved / 47 unproved, 0
+concrete findings (58,670 environments). Tests: 71 unit +
+5 proof at this slice. Full Rattle remains the gate; this
+widens the inner loop, it does not replace proof.
+
 Design: DESIGN.md · Proof status: PROOF.md
 
 ## Licence
 
 MIT — see LICENSE.
+
+## RustRattle (1 Jan 2027)
+
+Contracts in Rust comments, same requires/ensures syntax as
+Rattle, extracted and checked by fastRattle incl. `--deep`.
+See RUSTRATTLE.md for syntax, GUID linking, coverage basis and
+honest limits. Pilot on LenaOS 1.1: 4 functions, 11 clauses,
+100% parsed, 0 findings, coverage 4/11,153 functions (0.04%).
+Checker, not proof.
+
+```
+python3 check.py <rust-tree> --rust [--deep]
+```

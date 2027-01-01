@@ -7,6 +7,9 @@ Default: fast classify only (sub-second whole-branch budget).
   --deep        deep mode: helper unfolding/case splits, cached
   --invariants  loop-invariant census from proofs/Invariants.antt
   --bodies      body-level VCs + counterexample search (slow, opt-in)
+  --rust        RustRattle contracts (@contract/@requires/@ensures)
+                in the tree at the path argument; --deep adds deep
+                analysis + vacuous/weak contract findings
 Deep/invariant/body modes are opt-in and timed separately.
 """
 import sys, time, resource, json, os, re
@@ -60,7 +63,7 @@ if __name__ == '__main__':
     r['peak_rss_mb'] = round(
         resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)
     ab = r['tiers'].get('A', 0) + r['tiers'].get('B', 0)
-    r['AB_percent_clauses'] = round(100 * ab / r['clauses'], 1)
+    r['AB_percent_clauses'] = round(100 * ab / r['clauses'], 1) if r['clauses'] else None
     if '--parse' in flags:
         r['parse'] = parse_census(root)
     if '--deep' in flags:
@@ -71,6 +74,13 @@ if __name__ == '__main__':
     if '--invariants' in flags:
         from rattle_light.invariants import invariant_report
         r['invariants'] = invariant_report(root)
+    if '--rust' in flags:
+        from rattle_light.rustrattle import check as rust_check
+        idx = os.path.join(root, 'docs', 'GUID-INDEX.json')
+        if not os.path.exists(idx):
+            idx = '/home/hatch/workspace/lenaos-rattle/docs/GUID-INDEX.json'
+        r['rustrattle'] = rust_check(
+            root, deep='--deep' in flags, guid_index=idx)
     if '--bodies' in flags:
         from rattle_light.bodycheck import body_report
         r['bodies'] = body_report(root)

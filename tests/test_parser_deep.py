@@ -109,13 +109,19 @@ class DeepUnfolding(unittest.TestCase):
                                       {'n': Fraction(n)}), spec, n)
 
     def test_mod_equation(self):
-        # Rational quotient would not model integer remainder:
-        # deep mode must report mod opaque, never linear.
+        # Rational quotient does not model integer remainder
+        # exactly: exact mode reports mod opaque; --deep census
+        # counts it linear only as a labelled div/mod relaxation
+        # (inconsistency-sound, never goal-proving).
         from rattle_light.deep import analyse_clause
-        r = analyse_clause('specs.nth key.new 0 % 8 ≡ 0')
+        r = analyse_clause('specs.nth key.new 0 % 8 ≡ 0',
+                           relax=False)
         self.assertEqual(r['status'], 'opaque')
         self.assertTrue(any(o.startswith('mod:')
                             for o in r['opaque']))
+        r = analyse_clause('specs.nth key.new 0 % 8 ≡ 0')
+        self.assertEqual(r['status'], 'linear')
+        self.assertIn('divmod', r['relaxations'])
 
     def test_charcount_bounds_are_lemma_not_equality(self):
         # encoding must accept every spec-possible value and reject

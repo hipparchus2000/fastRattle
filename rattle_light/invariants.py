@@ -64,7 +64,11 @@ def invariant_report(root):
             return f'{p}{counter[0]}'
 
         try:
-            cases, op = deep_cases(ast, domains, fresh)
+            # Inconsistency checking only, so labelled relaxations
+            # are sound here: a certified contradiction in the
+            # relaxed encoding is a real contradiction.
+            cases, op = deep_cases(ast, domains, fresh, relax=True,
+                                   registry={}, relaxed=set())
         except Exception:
             cases, op = [[]], ['deep-opaque']
         nforms = sum(len(c) for c in cases)

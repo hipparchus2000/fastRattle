@@ -133,3 +133,19 @@ Rational arithmetic correctness is assumed from `Fraction`
    or keep vcgen untrusted by emitting certificates checkable
    against the original clause encoding.
 4. Only then consider any public claim, with Jeff approval.
+
+## Deep extension (1 Jan 2027): proof implications
+The Lean-checked verifier theorem is unchanged and still
+covers exactly what it covered: Farkas certificate checking
+over rational linear forms. The new --deep encodings
+(float bounds, div/mod, uninterpreted abstraction) are
+encoder-side relaxations, tested not proved, and are
+inconsistency-sound by construction argument only: each
+relaxed form is implied by the original clause, so a
+certified contradiction of the relaxation is a real
+contradiction. They are never used to prove goals.
+Constructor/enum coding and negated tags are exact
+abstractions, also tested not proved. Proving the encoder
+(including these) against the .rt grammar remains roadmap
+item 2; until then encoder faithfulness is trusted-for-
+meaning with differential tests, as above.

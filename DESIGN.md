@@ -138,3 +138,25 @@ Invariants: 1,322 linear / 170 linear+opaque / 3 opaque;
 5 proof. LenaOS/Rattle source was not edited; suspected
 placeholder/bug findings are reported to Jeff with proposed
 fixes, not silently fixed.
+
+## Deep extension slice (1 Jan 2027, measured)
+Tier design: default classify (97.3% A+B of 1,582 clauses,
+~0.4 s) unchanged; `--parse` census; `--deep` deep encoding
+(cached); `--invariants`; `--bodies` body VCs (~60-80 s).
+Highest-value gap was float bounds + constructor equality.
+Implemented under `--deep` only, relaxations labelled and
+inconsistency-sound only (goal proving keeps exact fragment):
+fin_le/fin_lt/fin_eq linear bounds over exact fin constants
+(NaN exclusion lost, negated fin stays opaque),
+constructor/enum/list equality coding (exact), negated tag
+helpers (exact), div/mod rational-quotient relaxation,
+uninterpreted-function abstraction for unknown apps and
+nonlinear products. Deep linear 925 -> 1,330 of 1,582
+(58.5% -> 84.1%), opaque 418 -> 46; exact-only linear
+925 -> 974. Residue: binders (universal, instantiation not
+counted as coverage), negated float/structural predicates,
+ValidHeap-class structural specs. Bodies regression caught
+and fixed: constructor coding in goal proving dropped proved
+VCs 385 -> 374 (symbolic bodies state enum equalities as
+variable equalities), so coding is census/invariant-only;
+after fix 386 proved / 47 unproved, 0 findings.
